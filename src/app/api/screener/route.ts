@@ -10,24 +10,34 @@ export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
-  const feed = searchParams.get('feed') === 'new' ? 'new' : 'trending';
+  const q = (searchParams.get('q') ?? '').trim();
+  const feed =
+    q.length > 0
+      ? 'search'
+      : searchParams.get('feed') === 'new'
+        ? 'new'
+        : 'trending';
   const tradeSol = Math.max(0.05, Number(searchParams.get('tradeSol') ?? '1'));
   const client = new CoinGeckoAnalystClient();
 
   try {
     const [pools, solMulti] = await Promise.all([
-      feed === 'new'
-        ? client.getSolanaNewPools(1)
-        : client.getSolanaTrendingPools('1h', 1),
+      feed === 'search'
+        ? client.searchSolanaPools(q, 1)
+        : feed === 'new'
+          ? client.getSolanaNewPools(1)
+          : client.getSolanaTrendingPools('1h', 1),
       client.getSolanaTokensMulti([WRAPPED_SOL_MINT]).catch(() => []),
     ]);
 
-    const solPriceUsd = Number(solMulti[0]?.price_usd ?? 180);
-    const tradeUsd = tradeSol * (solPriceUsd > 0 ? solPriceUsd : 180);
-    const screened = screenPoolsForTradeSize(pools, tradeUsd);
+    const rawSolPrice = Number(solMulti[0]?.price_usd ?? 150);
+    const solPriceUsd = rawSolPrice > 0 ? rawSolPrice : 150;
+    const tradeUsd = tradeSol * solPriceUsd;
+    const screened = screenPoolsForTradeSize(pools, tradeUsd, solPriceUsd);
 
     return NextResponse.json({
       feed,
+      query: q || null,
       tradeSol,
       solPriceUsd,
       tradeUsd,

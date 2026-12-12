@@ -12,7 +12,7 @@ test('estimateAmmPriceImpactPct scales inversely with pool reserve depth', () =>
   assert.ok(highImpact >= 50);
 });
 
-test('screenPoolsForTradeSize attaches impact and buy/sell ratio', () => {
+test('screenPoolsForTradeSize attaches 4-point slippage curve and buy/sell ratio', () => {
   const result = screenPoolsForTradeSize(
     [
       {
@@ -24,6 +24,7 @@ test('screenPoolsForTradeSize attaches impact and buy/sell ratio', () => {
         baseTokenSymbol: 'TAIL',
         baseTokenName: 'Tail',
         baseTokenImage: null,
+        baseTokenDecimals: 6,
         coingeckoCoinId: null,
         priceUsd: 0.1,
         fdvUsd: 1_000_000,
@@ -41,10 +42,14 @@ test('screenPoolsForTradeSize attaches impact and buy/sell ratio', () => {
         ageHours: 48,
       },
     ],
-    200
+    150,
+    150
   );
 
   assert.equal(result.length, 1);
   assert.equal(result[0].buySellRatio1h, 2);
-  assert.ok(result[0].estimatedImpactPct < 1);
+  assert.equal(result[0].impactCurve.length, 4);
+  assert.ok(
+    result[0].impactCurve[3].impactPct > result[0].impactCurve[0].impactPct
+  );
 });

@@ -1,12 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { isValidSolanaAddress, WRAPPED_SOL_MINT } from '@/lib/solana-onchain';
+import {
+  isValidSolanaAddress,
+  simulateBase64Transaction,
+  type SolanaSimulationResult,
+  WRAPPED_SOL_MINT,
+} from '@/lib/solana-onchain';
 
 export const dynamic = 'force-dynamic';
+
+const SIMULATION_REFERENCE_PAYER =
+  '86xCnPeV69n6t3DnyGvkKobf9FdN2H9oiVDdaMpo2MMY';
 
 export async function POST(request: NextRequest) {
   try {
     const body = (await request.json()) as {
       outputMint?: string;
+      outputDecimals?: number;
       amountSol?: number;
       slippageBps?: number;
       userPublicKey?: string;
@@ -27,6 +36,13 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       );
     }
+
+    const decimals =
+      typeof body.outputDecimals === 'number' &&
+      body.outputDecimals >= 0 &&
+      body.outputDecimals <= 18
+        ? body.outputDecimals
+        : 6;
 
     const slippageBps = Math.min(2000, Math.max(10, Number(body.slippageBps ?? 150)));
     const lamports = Math.round(amountSol * 1_000_000_000);
@@ -55,25 +71,39 @@ export async function POST(request: NextRequest) {
       routePlan?: Array<{ swapInfo?: { label?: string } }>;
     };
 
+    const hasConnectedWallet =
+      Boolean(body.userPublicKey) && isValidSolanaAddress(body.userPublicKey!);
+    const payerForBuild = hasConnectedWallet
+      ? body.userPublicKey!
+      : SIMULATION_REFERENCE_PAYER;
+
     let swapTransaction: string | null = null;
-    if (body.userPublicKey && isValidSolanaAddress(body.userPublicKey)) {
-      const swapRes = await fetch(`${jupBase}/swap`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(jupApiKey ? { 'x-api-key': jupApiKey } : {}),
-        },
-        body: JSON.stringify({
-          quoteResponse: quote,
-          userPublicKey: body.userPublicKey,
-          wrapAndUnwrapSol: true,
-          dynamicComputeUnitLimit: true,
-        }),
-        cache: 'no-store',
-      });
-      if (swapRes.ok) {
-        const swapJson = (await swapRes.json()) as { swapTransaction?: string };
-        swapTransaction = swapJson.swapTransaction ?? null;
+    let simulation: SolanaSimulationResult | null = null;
+
+    const swapRes = await fetch(`${jupBase}/swap`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(jupApiKey ? { 'x-api-key': jupApiKey } : {}),
+      },
+      body: JSON.stringify({
+        quoteResponse: quote,
+        userPublicKey: payerForBuild,
+        wrapAndUnwrapSol: true,
+        dynamicComputeUnitLimit: true,
+      }),
+      cache: 'no-store',
+    });
+
+    if (swapRes.ok) {
+      const swapJson = (await swapRes.json()) as { swapTransaction?: string };
+      const builtTx = swapJson.swapTransaction ?? null;
+      if (builtTx) {
+        simulation = await simulateBase64Transaction(builtTx).catch(() => null);
+        // Only return signable tx to client when built for the user's actual connected wallet
+        if (hasConnectedWallet) {
+          swapTransaction = builtTx;
+        }
       }
     }
 
@@ -81,14 +111,22 @@ export async function POST(request: NextRequest) {
       .map((r) => r.swapInfo?.label)
       .filter(Boolean);
 
+    const outRaw = Number(quote.outAmount ?? 0);
+    const outAmountUi = Number.isFinite(outRaw)
+      ? outRaw / Math.pow(10, decimals)
+      : 0;
+
     return NextResponse.json({
       outputMint,
       amountSol,
       slippageBps,
       outAmountRaw: quote.outAmount ?? '0',
+      outAmountUi,
+      outputDecimals: decimals,
       priceImpactPct: Number(quote.priceImpactPct ?? 0),
       routeLabels,
       swapTransaction,
+      simulation,
       jupiterUrl: `https://jup.ag/swap/SOL-${outputMint}`,
     });
   } catch (error) {

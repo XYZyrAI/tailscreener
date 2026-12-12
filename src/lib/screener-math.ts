@@ -1,10 +1,17 @@
 import { computePoolSignal, type LongTailSignal } from './risk-scoring.ts';
 import type { EnrichedSolanaPool } from './coingecko-analyst.ts';
 
+export interface SlippageCurvePoint {
+  sizeSol: number;
+  impactPct: number;
+}
+
 export interface ScreenedPool extends EnrichedSolanaPool {
   signal: LongTailSignal;
-  /** Estimated AMM price impact % for a given trade USD size */
+  /** Estimated AMM price impact % for the active trade USD size */
   estimatedImpactPct: number;
+  /** Multi-size slippage curve (0.25, 1, 5, 25 SOL) */
+  impactCurve: SlippageCurvePoint[];
   /** Buy-to-sell ratio (1h) */
   buySellRatio1h: number;
 }
@@ -24,19 +31,28 @@ export function estimateAmmPriceImpactPct(
   return Number(Math.min(100, impact).toFixed(2));
 }
 
+const CURVE_SIZES_SOL = [0.25, 1, 5, 25];
+
 export function screenPoolsForTradeSize(
   pools: EnrichedSolanaPool[],
-  tradeUsd: number
+  tradeUsd: number,
+  solPriceUsd = 150
 ): ScreenedPool[] {
+  const unitSolUsd = solPriceUsd > 0 ? solPriceUsd : 150;
   return pools.map((pool) => {
     const signal = computePoolSignal(pool);
     const estimatedImpactPct = estimateAmmPriceImpactPct(tradeUsd, pool.reserveUsd);
+    const impactCurve = CURVE_SIZES_SOL.map((sizeSol) => ({
+      sizeSol,
+      impactPct: estimateAmmPriceImpactPct(sizeSol * unitSolUsd, pool.reserveUsd),
+    }));
     const sells = Math.max(1, pool.sells1h);
     const buySellRatio1h = Number((pool.buys1h / sells).toFixed(2));
     return {
       ...pool,
       signal,
       estimatedImpactPct,
+      impactCurve,
       buySellRatio1h,
     };
   });
